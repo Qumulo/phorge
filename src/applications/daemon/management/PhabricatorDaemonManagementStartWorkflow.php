@@ -25,6 +25,14 @@ final class PhabricatorDaemonManagementStartWorkflow
             'name' => 'force',
             'help' => pht('Start daemons even if daemons are already running.'),
           ),
+          array(
+            'name' => 'foreground',
+            'help' => pht(
+              'Do not detach. The daemon overseer replaces this process and '.
+              'writes the daemon log to stderr. Use this to run the daemons '.
+              'as the main process of a container, or under a supervisor '.
+              'which expects programs to stay in the foreground.'),
+          ),
           $this->getAutoscaleReserveArgument(),
         ));
   }
@@ -34,6 +42,7 @@ final class PhabricatorDaemonManagementStartWorkflow
       array(
         'keep-leases' => $args->getArg('keep-leases'),
         'force' => $args->getArg('force'),
+        'foreground' => $args->getArg('foreground'),
         'reserve' => (float)$args->getArg('autoscale-reserve'),
       ));
   }

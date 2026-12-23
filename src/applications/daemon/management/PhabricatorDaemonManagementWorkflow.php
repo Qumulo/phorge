@@ -71,7 +71,8 @@ abstract class PhabricatorDaemonManagementWorkflow
   final protected function launchDaemons(
     array $daemons,
     $debug,
-    $run_as_current_user = false) {
+    $run_as_current_user = false,
+    $foreground = false) {
 
     // Convert any shorthand classnames like "taskmaster" into proper class
     // names.
@@ -88,7 +89,18 @@ abstract class PhabricatorDaemonManagementWorkflow
       $current_user = posix_getpwuid(posix_geteuid());
       $current_user = $current_user['name'];
       if ($phd_user && $phd_user != $current_user) {
-        if ($debug) {
+        if ($foreground) {
+          throw new PhutilArgumentUsageException(
+            pht(
+              'You are trying to run daemons in the foreground as the wrong '.
+              'user. The daemons are configured to run as "%s", but the '.
+              'current user is "%s". Run this command as "%s", or edit "%s" '.
+              'to change the configuration.',
+              $phd_user,
+              $current_user,
+              $phd_user,
+              'phd.user'));
+        } else if ($debug) {
           throw new PhutilArgumentUsageException(
             pht(
               "You are trying to run a daemon as a nonstandard user, ".
@@ -111,7 +123,7 @@ abstract class PhabricatorDaemonManagementWorkflow
       }
     }
 
-    $this->printLaunchingDaemons($daemons, $debug);
+    $this->printLaunchingDaemons($daemons, $debug, $foreground);
 
     $trace = PhutilArgumentParser::isTraceModeEnabled();
 
@@ -132,11 +144,16 @@ abstract class PhabricatorDaemonManagementWorkflow
 
     $config = array();
 
-    if (!$debug) {
+    if (!$debug && !$foreground) {
       $config['daemonize'] = true;
     }
 
-    if (!$debug) {
+    if ($foreground) {
+      // The overseer captures the stderr of each daemon and discards it unless
+      // it is running in verbose mode, so daemons can't log to their own
+      // stderr. The overseer keeps our PID, so point them at our stderr.
+      $config['log'] = sprintf('/proc/%d/fd/2', getmypid());
+    } else if (!$debug) {
       $config['log'] = $this->getLogDirectory().'/daemons.log';
     }
 
@@ -147,7 +164,12 @@ abstract class PhabricatorDaemonManagementWorkflow
     $phabricator_root = dirname(phutil_get_library_root('phabricator'));
     $daemon_script_dir = $phabricator_root.'/scripts/daemon/';
 
-    if ($debug) {
+    if ($foreground) {
+      $this->executeForegroundLaunchCommand(
+        $command,
+        $daemon_script_dir,
+        $config);
+    } else if ($debug) {
       // Don't terminate when the user sends ^C; it will be sent to the
       // subprocess which will terminate normally.
       pcntl_signal(
@@ -185,6 +207,35 @@ abstract class PhabricatorDaemonManagementWorkflow
             $ex->getMessage()));
       }
     }
+  }
+
+  /**
+   * Replace the current process with the daemon overseer.
+   *
+   * The overseer keeps this process's PID, so it receives signals directly
+   * and its exit code is visible to whatever started us.
+   */
+  private function executeForegroundLaunchCommand(
+    $command,
+    $daemon_script_dir,
+    array $config) {
+
+    // The overseer would inherit any open database connections and hold them
+    // open forever.
+    LiskDAO::closeAllConnections();
+
+    $script = csprintf('cd %s && exec %C', $daemon_script_dir, $command);
+    $script = sprintf(
+      "%s <<'PHD_CONFIG'\n%s\nPHD_CONFIG\n",
+      $script,
+      phutil_json_encode($config));
+
+    pcntl_exec('/bin/sh', array('-c', $script));
+
+    throw new Exception(
+      pht(
+        'Unable to execute the daemon overseer: %s',
+        pcntl_strerror(pcntl_get_last_error())));
   }
 
   private function executeDaemonLaunchCommand(
@@ -265,6 +316,7 @@ abstract class PhabricatorDaemonManagementWorkflow
       array(
         'keep-leases' => 'optional bool',
         'force' => 'optional bool',
+        'foreground' => 'optional bool',
         'reserve' => 'optional float',
       ));
 
@@ -330,7 +382,11 @@ abstract class PhabricatorDaemonManagementWorkflow
       ),
     );
 
-    $this->launchDaemons($daemons, $is_debug = false);
+    $this->launchDaemons(
+      $daemons,
+      $is_debug = false,
+      $run_as_current_user = false,
+      idx($options, 'foreground', false));
 
     $console->writeErr("%s\n", pht('Done.'));
     return 0;
@@ -524,7 +580,11 @@ abstract class PhabricatorDaemonManagementWorkflow
   }
 
 
-  private function printLaunchingDaemons(array $daemons, $debug) {
+  private function printLaunchingDaemons(
+    array $daemons,
+    $debug,
+    $foreground = false) {
+
     $console = PhutilConsole::getConsole();
 
     if ($debug) {
@@ -533,10 +593,13 @@ abstract class PhabricatorDaemonManagementWorkflow
       $console->writeOut(pht('Launching daemons:'));
     }
 
-    $log_dir = $this->getLogDirectory().'/daemons.log';
-    $console->writeOut(
-      "\n%s\n\n",
-      pht('(Logs will appear in "%s".)', $log_dir));
+    if ($foreground) {
+      $log_message = pht('(Logs will appear on stderr.)');
+    } else {
+      $log_dir = $this->getLogDirectory().'/daemons.log';
+      $log_message = pht('(Logs will appear in "%s".)', $log_dir);
+    }
+    $console->writeOut("\n%s\n\n", $log_message);
 
     foreach ($daemons as $daemon) {
       $pool_size = pht('(Pool: %s)', idx($daemon, 'pool', 1));

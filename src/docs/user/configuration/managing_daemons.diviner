@@ -182,6 +182,23 @@ Applicable systemd man pages are `systemd.exec(5)` and `systemd.service(5)`,
 which can be scrutinized for details on how how to expand or restrict phd's
 system access beyond the reasonably restricted defaults.
 
+= Running Daemons in a Container =
+
+By default, **phd start** launches the daemons in the background and exits. A
+container stops when its main process exits, and some supervisors expect the
+programs they run to stay in the foreground. In these environments, use:
+
+```
+phorge/bin/ $ ./phd start --foreground
+```
+
+The daemon overseer replaces the `phd` process, so it receives signals
+directly. Send `SIGINT` to let daemons finish their current task and exit, or
+`SIGTERM` to stop them immediately. Logs are written to stderr instead of
+`phd.log-directory`. This requires `/proc`, so it works only on Linux.
+
+You must run this command as the user in `phd.user`, if that option is set.
+
 = Daemon Console =
 
 You can view status and debugging information for daemons in the Daemon Console

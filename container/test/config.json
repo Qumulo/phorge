@@ -1,0 +1,7 @@
+{
+  "phabricator.base-uri": "https://phorge.test/",
+  "mysql.host": "db",
+  "mysql.user": "root",
+  "storage.local-disk.path": "/var/phorge/files",
+  "repository.default-local-path": "/var/repo"
+}

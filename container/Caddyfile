@@ -1,0 +1,59 @@
+{
+	admin off
+	auto_https off
+	persist_config off
+	metrics {
+		per_host
+	}
+	servers {
+		trusted_proxies static {$TRUSTED_PROXIES:private_ranges}
+	}
+}
+
+:8080 {
+	root * /srv/webroot
+
+	request_body {
+		max_size 600MB
+	}
+
+	log {
+		output stdout
+		format filter {
+			request>headers delete
+			resp_headers delete
+		}
+	}
+
+	handle /healthz {
+		log_skip
+		respond "OK"
+	}
+
+	handle /rsrc/* {
+		file_server
+	}
+
+	# TLS ends at the ingress.
+	map {header.X-Forwarded-Proto} {https} {
+		https on
+		default off
+	}
+
+	# Not php_fastcgi: it looks for index.php on this container's disk.
+	handle {
+		rewrite * /index.php?__path__={path}&{query}
+		reverse_proxy unix//run/phorge/php-fpm.sock {
+			transport fastcgi {
+				root /phorge/phorge/webroot
+				split .php
+				env HTTPS {https}
+				env REMOTE_ADDR {client_ip}
+			}
+		}
+	}
+}
+
+:9180 {
+	metrics
+}

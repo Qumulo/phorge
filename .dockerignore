@@ -1,0 +1,18 @@
+.git
+.github
+.dockerignore
+Containerfile
+
+# Local configuration, keys and extensions. Keep in step with .gitignore.
+conf/custom
+conf/local/*
+!conf/local/README
+conf/keys/device.*
+conf/aphlict/aphlict.custom.json
+src/.cache
+src/.phutil_module_cache
+src/extensions/*
+support/debug.php
+support/preamble.php
+support/bin/*
+support/aphlict/server/node_modules

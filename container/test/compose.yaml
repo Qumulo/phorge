@@ -1,0 +1,71 @@
+# The containers of the Phorge pod, plus a database.
+
+x-phorge: &phorge
+  image: ${IMAGE:-phorge:dev}
+  pull_policy: never
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs: [/tmp]
+  volumes:
+    - ./config.json:/etc/phorge/config.json:ro
+    - ./mysql.pass:/etc/phorge/secrets/mysql.pass:ro
+    - ./preamble.php:/phorge/phorge/support/preamble.php:ro
+    - run:/run/phorge
+    - repo:/var/repo
+    - files:/var/phorge/files
+
+services:
+  db:
+    image: percona/percona-server:8.0.46-37.1
+    command: [--sql-mode=STRICT_ALL_TABLES, --max-allowed-packet=1G]
+    environment:
+      MYSQL_ROOT_PASSWORD_FILE: /run/mysql.pass
+    volumes:
+      - ./mysql.pass:/run/mysql.pass:ro
+    tmpfs: ["/var/lib/mysql:uid=1001"]
+    healthcheck:
+      # TCP, because the first-boot server only listens on a socket.
+      test: mysqladmin -h127.0.0.1 -uroot -p"$$(cat /run/mysql.pass)" ping
+      interval: 1s
+      retries: 90
+
+  upgrade:
+    <<: *phorge
+    command: [bin/storage, upgrade, --force, --no-adjust]
+    depends_on:
+      db: {condition: service_healthy}
+
+  php-fpm:
+    <<: *phorge
+    depends_on:
+      upgrade: {condition: service_completed_successfully}
+
+  phd:
+    <<: *phorge
+    command: [phorge-phd]
+    stop_grace_period: 60s
+    depends_on:
+      upgrade: {condition: service_completed_successfully}
+
+  caddy:
+    image: caddy:2.11.9
+    user: "33:33"
+    read_only: true
+    cap_drop: [ALL]
+    # The binary has this file capability and won't start without it.
+    cap_add: [NET_BIND_SERVICE]
+    ports: ["127.0.0.1::8080", "127.0.0.1::9180"]
+    volumes:
+      - ../Caddyfile:/etc/caddy/Caddyfile:ro
+      - run:/run/phorge
+      - type: image
+        source: ${IMAGE:-phorge:dev}
+        target: /srv/webroot
+        image: {subpath: phorge/phorge/webroot}
+    depends_on: [php-fpm]
+
+volumes:
+  run:
+  repo:
+  files:

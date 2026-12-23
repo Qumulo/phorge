@@ -43,6 +43,7 @@ dc up -d --quiet-pull 2>&1 | tail -n 3
 has "upgrade initialized the database" "Storage is up to date" "$(dc logs upgrade)"
 
 echo "== image contents"
+# shellcheck disable=SC2016 # expanded in the container
 dc exec -T php-fpm sh -c '
   for b in git hg ssh diff ps pygmentize convert dumb-init; do
     command -v $b >/dev/null || { echo "missing $b"; exit 1; }
